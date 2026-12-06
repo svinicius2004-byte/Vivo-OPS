@@ -1,0 +1,8 @@
+{
+  "name": "VCO Ops Cloud — Painel Operacional VIVO MT-MS",
+  "description": "Sistema interativo em nuvem para monitoramento de Equipes, Incidentes SLA, GMGs e Transformadores Spare com sincronização automática de planilhas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,255 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDatasetKey(key) {
+      return key in ['equipes', 'incidentes', 'gmg', 'transformadores'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'svpgoes@gmail.com';
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        (
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+    }
+
+    function isWorkspaceActive(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.status == 'active';
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'autoSync', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'autoSync', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.autoSync is bool &&
+        data.status in ['active', 'archived'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDatasetMeta(data, workspaceId, datasetKey) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'datasetKey', 'sourceName', 'sourceType',
+          'sourceHash', 'externalUrl', 'rowCount', 'chunkCount', 'headers',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'datasetKey', 'sourceName', 'sourceType',
+          'sourceHash', 'externalUrl', 'rowCount', 'chunkCount', 'headers',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidDatasetKey(data.datasetKey) &&
+        data.datasetKey == datasetKey &&
+        data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 180 &&
+        data.sourceType in ['local_file', 'upload', 'external_url'] &&
+        data.sourceHash is string && data.sourceHash.size() >= 1 && data.sourceHash.size() <= 128 &&
+        data.externalUrl is string && data.externalUrl.size() <= 500 &&
+        data.rowCount is int && data.rowCount >= 0 &&
+        data.chunkCount is int && data.chunkCount >= 0 &&
+        data.headers is list && data.headers.size() <= 60 &&
+        (data.headers.size() == 0 || (data.headers[0] is string && data.headers[0].size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDatasetChunk(data, workspaceId, datasetKey) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'datasetKey', 'chunkIndex', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'workspaceId', 'datasetKey', 'chunkIndex', 'rows', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidDatasetKey(data.datasetKey) &&
+        data.datasetKey == datasetKey &&
+        data.chunkIndex is int && data.chunkIndex >= 0 &&
+        data.rows is list && data.rows.size() <= 120 &&
+        (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSyncLog(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'datasetKey', 'action', 'summary', 'rowCount', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'workspaceId', 'datasetKey', 'action', 'summary', 'rowCount', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidDatasetKey(data.datasetKey) &&
+        data.action in ['auto_sync', 'manual_upload', 'url_sync', 'row_edit', 'row_add'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
+        data.rowCount is int && data.rowCount >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collections ---
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status != 'archived' || isAdmin()) &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'autoSync', 'updatedAt']) ||
+          (
+            incoming().status == 'archived' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(workspaceId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /datasets/{datasetKey} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidDatasetKey(datasetKey) &&
+          isWorkspaceOwner(workspaceId);
+
+        allow list: if isSignedIn() &&
+          (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidDatasetKey(datasetKey) &&
+          isValidDatasetMeta(incoming(), workspaceId, datasetKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceOwner(workspaceId) &&
+          (isWorkspaceActive(workspaceId) || isAdmin());
+
+        allow update: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidDatasetKey(datasetKey) &&
+          isValidDatasetMeta(incoming(), workspaceId, datasetKey) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().datasetKey == existing().datasetKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceOwner(workspaceId) &&
+          (isWorkspaceActive(workspaceId) || isAdmin()) &&
+          (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'sourceName', 'sourceType', 'sourceHash', 'externalUrl',
+              'rowCount', 'chunkCount', 'headers', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['rowCount', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['externalUrl', 'updatedAt'])
+          );
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidDatasetKey(datasetKey) &&
+          isWorkspaceOwner(workspaceId);
+
+        match /chunks/{chunkId} {
+          allow get: if isSignedIn() &&
+            isValidId(workspaceId) && isValidDatasetKey(datasetKey) && isValidId(chunkId) &&
+            isWorkspaceOwner(workspaceId);
+
+          allow list: if isSignedIn() &&
+            (resource.data.ownerId == request.auth.uid || isAdmin());
+
+          allow create: if isSignedIn() &&
+            isValidId(workspaceId) && isValidDatasetKey(datasetKey) && isValidId(chunkId) &&
+            isValidDatasetChunk(incoming(), workspaceId, datasetKey) &&
+            incoming().updatedAt == request.time &&
+            isWorkspaceOwner(workspaceId) &&
+            (isWorkspaceActive(workspaceId) || isAdmin()) &&
+            existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/datasets/$(datasetKey));
+
+          allow update: if isSignedIn() &&
+            isValidId(workspaceId) && isValidDatasetKey(datasetKey) && isValidId(chunkId) &&
+            isValidDatasetChunk(incoming(), workspaceId, datasetKey) &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().workspaceId == existing().workspaceId &&
+            incoming().datasetKey == existing().datasetKey &&
+            incoming().chunkIndex == existing().chunkIndex &&
+            incoming().updatedAt == request.time &&
+            isWorkspaceOwner(workspaceId) &&
+            (isWorkspaceActive(workspaceId) || isAdmin()) &&
+            existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/datasets/$(datasetKey)) &&
+            (
+              isAdmin() ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt'])
+            );
+
+          allow delete: if isSignedIn() &&
+            isValidId(workspaceId) && isValidDatasetKey(datasetKey) && isValidId(chunkId) &&
+            isWorkspaceOwner(workspaceId);
+        }
+      }
+
+      match /syncLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(logId) &&
+          isWorkspaceOwner(workspaceId);
+
+        allow list: if isSignedIn() &&
+          (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isSignedIn() &&
+          isValidId(workspaceId) && isValidId(logId) &&
+          isValidSyncLog(incoming(), workspaceId) &&
+          incoming().createdAt == request.time &&
+          isWorkspaceOwner(workspaceId) &&
+          (isWorkspaceActive(workspaceId) || isAdmin());
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(logId) &&
+          isWorkspaceOwner(workspaceId);
+      }
+    }
+  }
+}

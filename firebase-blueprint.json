@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Espaço de trabalho em nuvem do usuário para sincronização e persistência dos painéis operacionais VIVO MT-MS / VCO.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do usuário autenticado proprietário do espaço de trabalho.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nome do painel operacional.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "autoSync": {
+          "type": "boolean",
+          "description": "Indica se atualizações nos arquivos de origem disparam sincronização automática."
+        },
+        "status": {
+          "type": "string",
+          "description": "Estado operacional do workspace.",
+          "enum": ["active", "archived"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na última atualização."
+        }
+      },
+      "required": ["ownerId", "name", "autoSync", "status", "createdAt", "updatedAt"]
+    },
+    "DatasetMeta": {
+      "title": "DatasetMeta",
+      "description": "Metadados e histórico de origem de cada base operacional (Equipes, Incidentes, GMG's, Transformadores).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do proprietário para isolamento estrito em consultas.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "ID do workspace pai.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "datasetKey": {
+          "type": "string",
+          "description": "Chave identificadora da guia operacional.",
+          "enum": ["equipes", "incidentes", "gmg", "transformadores"]
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Nome do arquivo ou fonte de origem.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "Tipo da origem dos dados.",
+          "enum": ["local_file", "upload", "external_url"]
+        },
+        "sourceHash": {
+          "type": "string",
+          "description": "Hash SHA-256 ou assinatura do arquivo de origem para detecção automática de alterações.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "externalUrl": {
+          "type": "string",
+          "description": "URL externa opcional (ex: CSV público) vinculada à base.",
+          "maxLength": 500
+        },
+        "rowCount": {
+          "type": "integer",
+          "description": "Total de registros armazenados nos blocos."
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Total de documentos de bloco (chunks) ativos."
+        },
+        "headers": {
+          "type": "array",
+          "description": "Lista limitada de cabeçalhos originais da planilha."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na última sincronização."
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "datasetKey",
+        "sourceName",
+        "sourceType",
+        "sourceHash",
+        "externalUrl",
+        "rowCount",
+        "chunkCount",
+        "headers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DatasetChunk": {
+      "title": "DatasetChunk",
+      "description": "Bloco particionado de registros tipados (até 120 linhas por documento) para respeitar o limite de 1MB do Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do proprietário do workspace.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "ID do workspace pai.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "datasetKey": {
+          "type": "string",
+          "description": "Chave da base operacional pai.",
+          "enum": ["equipes", "incidentes", "gmg", "transformadores"]
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Índice sequencial do bloco (0..N, sem limite de linhas)."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Lista de registros nativos em formato Map (máximo 120 itens por bloco)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na atualização do bloco."
+        }
+      },
+      "required": ["ownerId", "workspaceId", "datasetKey", "chunkIndex", "rows", "updatedAt"]
+    },
+    "SyncLog": {
+      "title": "SyncLog",
+      "description": "Registro de auditoria de sincronizações e atualizações em nuvem.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID do usuário que executou a sincronização.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "ID do workspace pai.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "datasetKey": {
+          "type": "string",
+          "description": "Base afetada pela operação.",
+          "enum": ["equipes", "incidentes", "gmg", "transformadores"]
+        },
+        "action": {
+          "type": "string",
+          "description": "Tipo da ação executada.",
+          "enum": ["auto_sync", "manual_upload", "url_sync", "row_edit", "row_add"]
+        },
+        "summary": {
+          "type": "string",
+          "description": "Resumo legível da atualização.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "rowCount": {
+          "type": "integer",
+          "description": "Quantidade de registros após a operação."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor."
+        }
+      },
+      "required": ["ownerId", "workspaceId", "datasetKey", "action", "summary", "rowCount", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Workspaces privados de operação em nuvem."
+    },
+    "/workspaces/{workspaceId}/datasets/{datasetKey}": {
+      "schema": { "$ref": "#/entities/DatasetMeta" },
+      "description": "Metadados e assinatura de origem das 4 bases (equipes, incidentes, gmg, transformadores)."
+    },
+    "/workspaces/{workspaceId}/datasets/{datasetKey}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/DatasetChunk" },
+      "description": "Blocos particionados de linhas para armazenamento escalável em nuvem."
+    },
+    "/workspaces/{workspaceId}/syncLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SyncLog" },
+      "description": "Histórico imutável de sincronizações e edições em nuvem."
+    }
+  }
+}
